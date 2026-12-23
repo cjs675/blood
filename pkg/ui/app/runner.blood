@@ -1,5 +1,5 @@
 /// Explicit pull-yield multi-window desktop runner (`ui.app.Runner`) and single-window
-/// `ui.app.run` helper. Both accept inline closures or bare named functions with `mut ui.Cmds<Msg>`
+/// `ui.app.run` / `ui.app.run_with` helpers. All accept inline closures or bare named functions with `mut ui.Cmds<Msg>`
 /// — zero `impl ui.App` or `impl ui.MultiApp` boilerplate.
 ///
 /// Note: when zero windows are open (`QuitPolicy.Explicit` or `.Ask`), a non-headless
@@ -103,7 +103,7 @@ priv enum StepPhase {
 }
 
 /// Single-site closure yield returned by `Runner`'s non-`@inline` state-machine steps so
-/// `Runner.next` and `ui.app.run` splice `draw` and `on` at one call site each.
+/// `Runner.next`, `ui.app.run`, and `ui.app.run_with` splice `draw` and `on` at one call site each.
 @derive(Copy)
 pub enum TurnPump<Msg> {
     Done
@@ -2761,6 +2761,71 @@ pub fn Runner.next<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
     }
     clean = true
     !r.should_exit()
+}
+
+/// Runs a single desktop window configured by `spec` until closed or `Cmds.quit()` fires.
+/// Returns `0` on clean exit, `2` if the window could not be opened.
+/// Accepts inline closures or bare named functions (`draw`, `on`).
+@inline
+pub fn run_with<S, Msg: std.Clone + std.Storable>(
+    title: str,
+    spec: ui.app.WindowSpec,
+    move state: S,
+    draw: |S, mut ui.View<Msg>| -> (),
+    on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+) -> u8 from {} needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = move state
+    let opened = false
+    let clean = true
+    defer { if !clean { r.abort_turn() } }
+
+    while !r.should_exit() {
+        clean = false
+        r.sh.clear()
+        r.sh.window_with(ui.app.MAIN, title, spec)
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            opened = true
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        draw(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    on(mut s, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => {
+                    pump = .Done
+                }
+            }
+        }
+        clean = true
+    }
+    0u8
 }
 
 /// Runs a single dark standard desktop window until closed or `Cmds.quit()` fires.

@@ -203,11 +203,20 @@ test "Runner.next accepts inline closures and bare named functions and respects 
     }
 }
 
-test "ui.app.run compiles with bare named functions and inline closures" {
+test "ui.app.run and run_with compile with bare named functions and inline closures" {
     if false {
         provide { ui.WindowHost } {
+            let spec = ui.app.WindowSpec {
+                kind: .Standard { initial_size: ui.app.Size.new(320.0, 200.0) }
+                theme: .Light
+            }
             let _ = ui.app.run("Named", 320.0, 200.0, Counter {}, counter_draw, counter_on)
             let _ = ui.app.run("Inline", 320.0, 200.0, Counter {},
+                |s, mut v| { v.button("b", "n=${s.n}", Msg.Inc) },
+                |mut s, move m, mut cmds| { counter_on(mut s, move m, mut cmds) },
+            )
+            let _ = ui.app.run_with("LightNamed", spec, Counter {}, counter_draw, counter_on)
+            let _ = ui.app.run_with("LightInline", spec, Counter {},
                 |s, mut v| { v.button("b", "n=${s.n}", Msg.Inc) },
                 |mut s, move m, mut cmds| { counter_on(mut s, move m, mut cmds) },
             )
