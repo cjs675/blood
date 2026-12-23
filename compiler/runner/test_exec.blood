@@ -71,6 +71,7 @@ pub fn bare_sanitizer_notice(name: str) -> str {
 priv const WS_TEST_DB_ENV: str = "BLOOD_WS_TEST_DB"
 priv const WS_TEST_BRANCH_ENV: str = "BLOOD_WS_TEST_BRANCH"
 pub const WS_TEST_COMPILER_ENV: str = "BLOOD_WS_TEST_COMPILER"
+pub const WS_TEST_LOCKED_STORES_ENV: str = "BLOOD_TEST_LOCKED_STORES"
 
 pub fn abs_against(path: str, cwd: str) -> str {
     if blood.drive_core.path_is_abs(path) || path == "" || cwd == "" { path.clone() }
@@ -89,6 +90,7 @@ pub struct TestStoreEnv {
     db: str = ""
     branch: str = ""
     compiler: str = ""
+    locked_store: str = ""
 }
 
 /// Whether a `TestStoreEnv` slot carries a filesystem path (skipped when both `cur` and
@@ -157,6 +159,30 @@ priv fn apply_env_default(
     env.push("$name=$want")
 }
 
+priv fn apply_locked_stores_env(
+    mut env: Vec<str>,
+    inherited_raw: str,
+    locked_store: str,
+    cwd: str,
+    os: ChildEnvOs,
+) {
+    if inherited_raw == "" && locked_store == "" { return }
+    let stores: Vec<str> = if inherited_raw != "" {
+        std.json.decode<Vec<str>>(inherited_raw) ?? []
+    } else {
+        []
+    }
+    if locked_store != "" {
+        let abs = abs_against(locked_store, cwd)
+        if !stores.contains(abs) { stores.push(abs) }
+    }
+    if stores.len() == 0 { return }
+    let want = std.json.encode<Vec<str>>(stores)
+    if env_has_exact_single(env, WS_TEST_LOCKED_STORES_ENV, want, os) { return }
+    env.retain({ e: str => env_entry_match_eq(e, WS_TEST_LOCKED_STORES_ENV, os) is .None })
+    env.push("$WS_TEST_LOCKED_STORES_ENV=$want")
+}
+
 priv fn apply_test_store_env_entries(
     move env: Vec<str>,
     current: TestStoreEnv,
@@ -167,6 +193,7 @@ priv fn apply_test_store_env_entries(
     apply_env_default(mut env, WS_TEST_DB_ENV, current.db, fallback.db, .Path, cwd, os)
     apply_env_default(mut env, WS_TEST_BRANCH_ENV, current.branch, fallback.branch, .Branch, cwd, os)
     apply_env_default(mut env, WS_TEST_COMPILER_ENV, current.compiler, fallback.compiler, .Path, cwd, os)
+    apply_locked_stores_env(mut env, current.locked_store, fallback.locked_store, cwd, os)
     env
 }
 
@@ -442,6 +469,7 @@ pub fn test_host_env_for_store(store: Option<TestStoreEnv>, cwd: str) -> Vec<str
         db: blood.drive_core.env_text(WS_TEST_DB_ENV),
         branch: blood.drive_core.env_text(WS_TEST_BRANCH_ENV),
         compiler: blood.drive_core.env_text(WS_TEST_COMPILER_ENV),
+        locked_store: blood.drive_core.env_text(WS_TEST_LOCKED_STORES_ENV),
     }
     apply_test_store_env_entries(move env, current, s, cwd, host_child_env_os())
 }
